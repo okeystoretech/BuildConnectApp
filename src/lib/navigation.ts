@@ -36,7 +36,7 @@ export const SECTOR_GROUPS: readonly SectorGroup[] = [
       { label: "Corte", href: "/setores/corte", icon: "Scissors" },
       { label: "Costura", href: "/setores/costura", icon: "Shirt" },
       { label: "Acabamento", href: "/setores/acabamento", icon: "Wand2" },
-      { label: "Passadoria", href: "/setores/passadoria", icon: "Waves" },
+      { label: "Passadoria", href: "/setores/passadoria", icon: "Iron" },
       { label: "Revisão", href: "/setores/revisao", icon: "CircleCheck" },
       { label: "Externo", href: "/setores/externo", icon: "ExternalLink" },
     ],

@@ -26,8 +26,34 @@ import { NavLink } from "./nav-link";
 import { Button } from "@/components/ui/button";
 import { Collapse } from "@/components/ui/collapse";
 
+/**
+ * Ícones que o lucide não tem. Mesmo contrato dos de lá — 24x24, traço de 2,
+ * pontas arredondadas, cor herdada — para ficarem indistinguíveis na lista.
+ */
+const EXTRA_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
+  // Ferro de passar, de perfil: a chapa, o corpo e a alça. Passadoria.
+  Iron: ({ className }) => (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M2 18h20" />
+      <path d="M3 17c0-3.5 3-6 7-6h6a3 3 0 0 1 3 3v4" />
+      <path d="M10 11V9a3 3 0 0 1 3-3h1a3 3 0 0 1 3 3v2" />
+    </svg>
+  ),
+};
+
 function Icon({ name, className }: { name: string; className?: string }) {
-  const Cmp = (Icons as unknown as Record<string, React.ComponentType<{ className?: string }>>)[name];
+  const Cmp =
+    (Icons as unknown as Record<string, React.ComponentType<{ className?: string }>>)[name] ??
+    EXTRA_ICONS[name];
   return Cmp ? <Cmp className={className} /> : null;
 }
 
