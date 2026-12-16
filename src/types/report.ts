@@ -15,7 +15,7 @@ export interface ReportItem {
   /** Código exibido (DEN-001). */
   code: string;
   status: ReportStatus;
-  /** Nome do colaborador a quem a denúncia se destina. */
+  /** Destinatário, como o denunciante o escreveu. */
   targetName: string;
   description: string;
   /** Tratativa registrada pelo DHO. */
@@ -30,9 +30,6 @@ export interface ReportItem {
 
 /** Quantidade máxima de evidências por denúncia. */
 export const MAX_REPORT_ATTACHMENTS = 5;
-
-/** Mínimo de caracteres para a busca de destinatário devolver resultados. */
-export const REPORT_TARGET_MIN_QUERY = 4;
 
 export const REPORT_STATUS_ORDER: readonly ReportStatus[] = [
   "ABERTA",

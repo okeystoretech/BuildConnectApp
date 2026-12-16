@@ -1456,11 +1456,13 @@ model Report {
   code   String       @unique
   status ReportStatus @default(ABERTA)
 
-  // Colaborador a quem a denúncia se destina. SetNull para que desligar
-  // alguém do sistema NUNCA apague uma denúncia — o nome fica em targetName.
+  // Vínculo com o colaborador denunciado. Só as denúncias antigas o têm: o
+  // formulário público deixou de buscar gente cadastrada e o destinatário
+  // passou a ser texto livre. SetNull para que desligar alguém do sistema
+  // NUNCA apague uma denúncia — o nome fica em targetName.
   targetUserId String?
   targetUser   User?   @relation("ReportTarget", fields: [targetUserId], references: [id], onDelete: SetNull)
-  // Nome escolhido na busca, congelado no momento do registro.
+  // Destinatário como o denunciante escreveu, congelado no registro.
   targetName   String
 
   description String @db.Text

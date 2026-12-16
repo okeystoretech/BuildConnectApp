@@ -8,31 +8,24 @@ import { prisma } from "@/lib/db/prisma";
 import { processAndStoreImages, ImageProcessingError } from "@/lib/storage/images";
 import { consume, clientIp } from "@/lib/rate-limit";
 import { issueTicket, readTicket } from "@/lib/reports/ticket";
-import { MAX_REPORT_ATTACHMENTS, REPORT_TARGET_MIN_QUERY } from "@/types/report";
+import { MAX_REPORT_ATTACHMENTS } from "@/types/report";
 
 /**
  * Tetos das duas actions públicas.
  *
- * A busca é generosa o bastante para quem digita um nome (o modal tem debounce
- * de 300 ms), e apertada o bastante para inviabilizar varrer o alfabeto e
- * reconstruir o quadro de colaboradores. O envio limita enxurrada de denúncia
- * falsa e o consumo de disco da VPS por quem não fez login.
+ * O envio limita enxurrada de denúncia falsa e o consumo de disco da VPS por
+ * quem não fez login; o bilhete limita quantos formulários um mesmo IP abre.
  */
-const SEARCH_WINDOW_MS = 60 * 1000;
-const MAX_SEARCHES_PER_IP = 30;
 const SUBMIT_WINDOW_MS = 60 * 60 * 1000;
 const MAX_SUBMITS_PER_IP = 5;
-// Teto por bilhete de formulário e teto de bilhetes por IP. Multiplicados, são
-// o limite real de extração: mesmo automatizado, ninguém puxa a lista inteira.
 const TICKET_WINDOW_MS = 60 * 60 * 1000;
-const MAX_SEARCHES_PER_TICKET = 25;
 const MAX_TICKETS_PER_IP = 6;
 
 /**
  * Abre uma sessão de preenchimento e devolve o bilhete assinado.
  *
  * Chamada quando o modal abre. Não identifica ninguém (id aleatório, nada
- * gravado): serve só para dar um teto de buscas a cada abertura do formulário.
+ * gravado): serve para o envio exigir um formulário realmente aberto.
  */
 export async function openReportSession(): Promise<{ ticket: string | null }> {
   const limit = await consume(
@@ -47,13 +40,13 @@ export async function openReportSession(): Promise<{ ticket: string | null }> {
 /**
  * Canal PÚBLICO da Central de Denúncias.
  *
- * As duas actions deste arquivo rodam SEM sessão — são chamadas da tela de
- * login, antes de qualquer autenticação. Isso é o requisito, não um descuido:
+ * As actions deste arquivo rodam SEM sessão — são chamadas da tela de login,
+ * antes de qualquer autenticação. Isso é o requisito, não um descuido:
  * obrigar o denunciante a entrar na plataforma já o identificaria.
  *
  * Em troca do anonimato, a superfície é deliberadamente estreita:
- *  - a busca de destinatário exige um trecho do nome (nunca lista a empresa
- *    inteira) e devolve no máximo 8 resultados, só id e nome;
+ *  - o destinatário é texto livre, guardado como veio (nenhuma consulta ao
+ *    quadro de colaboradores responde a quem não fez login);
  *  - o relato tem teto de tamanho e as evidências passam pelo mesmo
  *    tratamento de imagem do resto do sistema (sharp → .webp em disco),
  *    limitadas a 5;
@@ -63,69 +56,14 @@ export async function openReportSession(): Promise<{ ticket: string | null }> {
  * (lib/reports/admin-actions.ts, atrás de `reports.manage`).
  */
 
-export interface ReportTargetOption {
-  id: string;
-  name: string;
-  /** Setor, para diferenciar homônimos na lista. */
-  sector: string;
-}
-
-export interface ReportSearchResult {
-  targets: ReportTargetOption[];
-  /** true quando o bilhete venceu/esgotou e o formulário deve pedir outro. */
-  renew?: boolean;
-}
-
-/**
- * Busca do destinatário da denúncia por trecho do nome.
- *
- * Sem consulta não há resposta: uma lista completa de colaboradores exposta
- * numa rota pública seria um diretório da empresa aberto na internet. O mínimo
- * de caracteres, o teto de 8 resultados, o limite por IP e o bilhete de
- * formulário existem por isso.
- */
-export async function searchReportTargets(
-  query: string,
-  ticket: string,
-): Promise<ReportSearchResult> {
-  const ticketId = readTicket(ticket);
-  if (!ticketId) return { targets: [], renew: true };
-
-  const term = query.trim();
-  if (term.length < REPORT_TARGET_MIN_QUERY) return { targets: [] };
-
-  const porBilhete = await consume(
-    "report-ticket:" + ticketId,
-    MAX_SEARCHES_PER_TICKET,
-    TICKET_WINDOW_MS,
-  );
-  if (!porBilhete.ok) return { targets: [], renew: true };
-
-  const limit = await consume(
-    "report-search:" + (await clientIp()),
-    MAX_SEARCHES_PER_IP,
-    SEARCH_WINDOW_MS,
-  );
-  if (!limit.ok) return { targets: [] };
-
-  const people = await prisma.user.findMany({
-    where: { active: true, fullName: { contains: term, mode: "insensitive" } },
-    select: { id: true, fullName: true, sector: { select: { label: true } } },
-    orderBy: { fullName: "asc" },
-    take: 8,
-  });
-
-  return {
-    targets: people.map((person) => ({
-      id: person.id,
-      name: person.fullName,
-      sector: person.sector?.label ?? "—",
-    })),
-  };
-}
-
 const reportSchema = z.object({
-  targetUserId: z.string().min(1, "Selecione a quem a denúncia se destina."),
+  // Texto livre: quem denuncia escreve o nome como sabe. O teto existe
+  // porque a rota é pública — ninguém despeja um romance neste campo.
+  targetName: z
+    .string()
+    .trim()
+    .min(3, "Informe a quem a denúncia se destina.")
+    .max(120, "Nome muito longo."),
   description: z
     .string()
     .trim()
@@ -189,7 +127,7 @@ export async function submitAnonymousReport(formData: FormData): Promise<SubmitR
   }
 
   const parsed = reportSchema.safeParse({
-    targetUserId: formData.get("targetUserId"),
+    targetName: formData.get("targetName"),
     description: formData.get("description"),
   });
 
@@ -202,20 +140,6 @@ export async function submitAnonymousReport(formData: FormData): Promise<SubmitR
     return { ok: false, error: "Revise os campos destacados.", fieldErrors };
   }
   const data = parsed.data;
-
-  // O nome vem do banco, não do formulário: o cliente escolhe QUEM, não como
-  // essa pessoa será registrada.
-  const target = await prisma.user.findFirst({
-    where: { id: data.targetUserId, active: true },
-    select: { id: true, fullName: true },
-  });
-  if (!target) {
-    return {
-      ok: false,
-      error: "Não encontramos essa pessoa. Busque o nome novamente.",
-      fieldErrors: { targetUserId: "Selecione um nome da lista." },
-    };
-  }
 
   const rawImages = formData
     .getAll("attachments")
@@ -241,8 +165,9 @@ export async function submitAnonymousReport(formData: FormData): Promise<SubmitR
       const created = await tx.report.create({
         data: {
           code,
-          targetUserId: target.id,
-          targetName: target.fullName,
+          // `targetUserId` fica nulo: o destinatário não é mais uma linha de
+          // User. As denúncias antigas mantêm o vínculo que já tinham.
+          targetName: data.targetName,
           description: data.description,
         },
       });

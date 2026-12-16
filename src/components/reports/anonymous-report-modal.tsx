@@ -1,22 +1,18 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { CheckCircle2, Loader2, Search, ShieldCheck, UserRound, X } from "lucide-react";
+import { CheckCircle2, Loader2, ShieldCheck, X } from "lucide-react";
 import { Modal } from "@/components/ui/modal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { ImageUploader } from "@/components/ui/image-uploader";
-import { cn, initials } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import { Progress } from "@/components/ui/progress";
-import {
-  openReportSession,
-  searchReportTargets,
-  type ReportTargetOption,
-} from "@/lib/reports/actions";
+import { openReportSession } from "@/lib/reports/actions";
 import { useUploadProgress, uploadPhaseLabel } from "@/lib/use-upload-progress";
-import { MAX_REPORT_ATTACHMENTS, REPORT_TARGET_MIN_QUERY } from "@/types/report";
+import { MAX_REPORT_ATTACHMENTS } from "@/types/report";
 
 /**
  * O que a rota `/api/uploads` devolve para a denúncia — o mesmo objeto que a
@@ -34,9 +30,6 @@ export interface AnonymousReportModalProps {
   onClose: () => void;
 }
 
-/** Espera entre a última tecla e a busca no servidor. */
-const DEBOUNCE_MS = 300;
-
 /**
  * Formulário público de denúncia anônima.
  *
@@ -44,16 +37,13 @@ const DEBOUNCE_MS = 300;
  * identificaria quem denuncia. Nada aqui — nem no que é enviado ao servidor —
  * carrega a identidade de quem preenche.
  *
- * Três campos: a quem se destina (busca por nome, com escolha na lista), o
- * relato e até cinco evidências. O destinatário é escolhido de uma lista
- * vinda do servidor, e não digitado livremente, para que a denúncia chegue ao
- * DHO já ligada a uma pessoa real.
+ * Três campos: a quem se destina, o relato e até cinco evidências. O
+ * destinatário é texto livre — assim a denúncia alcança quem não está
+ * cadastrado, e nenhuma consulta ao quadro de colaboradores fica exposta a
+ * quem não fez login.
  */
 export function AnonymousReportModal({ open, onClose }: AnonymousReportModalProps) {
-  const [query, setQuery] = useState("");
-  const [results, setResults] = useState<ReportTargetOption[]>([]);
-  const [searching, setSearching] = useState(false);
-  const [target, setTarget] = useState<ReportTargetOption | null>(null);
+  const [target, setTarget] = useState("");
 
   const [description, setDescription] = useState("");
   const [files, setFiles] = useState<readonly File[]>([]);
@@ -64,12 +54,8 @@ export function AnonymousReportModal({ open, onClose }: AnonymousReportModalProp
   const upload = useUploadProgress<AnonymousReportPayload>();
   const [sentCode, setSentCode] = useState<string | null>(null);
 
-  // Descarta respostas de buscas antigas que chegarem fora de ordem.
-  const searchToken = useRef(0);
-
   // Bilhete assinado da sessão de preenchimento (ver lib/reports/ticket.ts).
-  // Emitido quando o modal abre; renovado uma vez se vencer com o formulário
-  // aberto. Não identifica quem preenche.
+  // Emitido quando o modal abre. Não identifica quem preenche.
   const ticket = useRef<string | null>(null);
 
   useEffect(() => {
@@ -84,9 +70,7 @@ export function AnonymousReportModal({ open, onClose }: AnonymousReportModalProp
   }, [open]);
 
   function reset() {
-    setQuery("");
-    setResults([]);
-    setTarget(null);
+    setTarget("");
     setDescription("");
     setFiles([]);
     setErrors({});
@@ -101,59 +85,19 @@ export function AnonymousReportModal({ open, onClose }: AnonymousReportModalProp
     onClose();
   }
 
-  // Busca do destinatário, com espera entre teclas para não disparar uma
-  // consulta por caractere.
-  useEffect(() => {
-    const term = query.trim();
-    if (target || term.length < REPORT_TARGET_MIN_QUERY) {
-      setResults([]);
-      setSearching(false);
-      return;
-    }
-
-    const token = ++searchToken.current;
-    setSearching(true);
-    const timer = setTimeout(() => {
-      const buscar = async () => {
-        let resposta = await searchReportTargets(term, ticket.current ?? "");
-
-        // Bilhete vencido ou esgotado: pega outro e tenta uma única vez.
-        if (resposta.renew) {
-          const novo = await openReportSession();
-          ticket.current = novo.ticket;
-          resposta = novo.ticket
-            ? await searchReportTargets(term, novo.ticket)
-            : { targets: [] };
-        }
-        return resposta.targets;
-      };
-
-      void buscar()
-        .then((found) => {
-          if (token !== searchToken.current) return;
-          setResults(found);
-        })
-        .finally(() => {
-          if (token === searchToken.current) setSearching(false);
-        });
-    }, DEBOUNCE_MS);
-
-    return () => clearTimeout(timer);
-  }, [query, target]);
-
   async function handleSubmit() {
     const next: Record<string, string> = {};
-    if (!target) next.targetUserId = "Busque e selecione o nome do destinatário.";
+    if (target.trim().length < 3) next.targetName = "Informe a quem a denúncia se destina.";
     if (description.trim().length < 20) {
       next.description = "Descreva o ocorrido com pelo menos 20 caracteres.";
     }
     setErrors(next);
     setFormError(null);
-    if (Object.keys(next).length > 0 || !target) return;
+    if (Object.keys(next).length > 0) return;
 
     setSubmitting(true);
     const data = new FormData();
-    data.set("targetUserId", target.id);
+    data.set("targetName", target.trim());
     data.set("description", description);
     data.set("ticket", ticket.current ?? "");
     for (const file of files) data.append("attachments", file);
@@ -224,100 +168,24 @@ export function AnonymousReportModal({ open, onClose }: AnonymousReportModalProp
               </p>
             </div>
 
-            {/* Destinatário — busca com escolha na lista. */}
+            {/* Destinatário — texto livre. */}
             <div>
               <Label htmlFor="report-target">A quem a denúncia se destina *</Label>
-
-              {target ? (
-                <div className="flex items-center gap-2.5 rounded-lg border border-border bg-surface-2 px-3 py-2.5">
-                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-accent/20 text-[10px] font-semibold text-accent">
-                    {initials(target.name)}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm text-foreground">{target.name}</span>
-                    <span className="block truncate text-[11px] text-muted">{target.sector}</span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTarget(null);
-                      setQuery("");
-                    }}
-                    className="focus-ring shrink-0 rounded-md px-2 py-1 text-[11px] text-muted transition-colors hover:text-foreground"
-                  >
-                    Trocar
-                  </button>
-                </div>
-              ) : (
-                <>
-                  <div className="relative">
-                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
-                    <Input
-                      id="report-target"
-                      value={query}
-                      autoComplete="off"
-                      onChange={(e) => {
-                        setQuery(e.target.value);
-                        if (errors.targetUserId) {
-                          setErrors((prev) => ({ ...prev, targetUserId: "" }));
-                        }
-                      }}
-                      placeholder="Digite parte do nome do colaborador"
-                      className={cn("pl-9", errors.targetUserId && "border-danger")}
-                      aria-invalid={Boolean(errors.targetUserId)}
-                    />
-                    {searching && (
-                      <Loader2 className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-muted" />
-                    )}
-                  </div>
-
-                  {query.trim().length > 0 &&
-                    query.trim().length < REPORT_TARGET_MIN_QUERY && (
-                      <p className="mt-1.5 text-[11px] text-muted">
-                        Digite ao menos {REPORT_TARGET_MIN_QUERY} letras do nome.
-                      </p>
-                    )}
-
-                  {results.length > 0 && (
-                    <ul className="scrollbar-slim mt-1.5 max-h-52 space-y-1 overflow-y-auto rounded-lg border border-border bg-surface p-1">
-                      {results.map((option) => (
-                        <li key={option.id}>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setTarget(option);
-                              setResults([]);
-                              setErrors((prev) => ({ ...prev, targetUserId: "" }));
-                            }}
-                            className="focus-ring flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors hover:bg-surface-2"
-                          >
-                            <UserRound className="h-4 w-4 shrink-0 text-muted" />
-                            <span className="min-w-0">
-                              <span className="block truncate text-sm text-foreground">
-                                {option.name}
-                              </span>
-                              <span className="block truncate text-[11px] text-muted">
-                                {option.sector}
-                              </span>
-                            </span>
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-
-                  {!searching &&
-                    results.length === 0 &&
-                    query.trim().length >= REPORT_TARGET_MIN_QUERY && (
-                      <p className="mt-1.5 text-[11px] text-muted">
-                        Nenhum colaborador encontrado com esse nome.
-                      </p>
-                    )}
-                </>
-              )}
-
-              {errors.targetUserId && (
-                <p className="mt-1.5 text-xs text-danger">{errors.targetUserId}</p>
+              <Input
+                id="report-target"
+                value={target}
+                maxLength={120}
+                autoComplete="off"
+                placeholder="Nome da pessoa, do setor ou da liderança"
+                onChange={(e) => {
+                  setTarget(e.target.value);
+                  if (errors.targetName) setErrors((prev) => ({ ...prev, targetName: "" }));
+                }}
+                className={cn(errors.targetName && "border-danger")}
+                aria-invalid={Boolean(errors.targetName)}
+              />
+              {errors.targetName && (
+                <p className="mt-1.5 text-xs text-danger">{errors.targetName}</p>
               )}
             </div>
 
